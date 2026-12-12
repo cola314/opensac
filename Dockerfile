@@ -1,4 +1,5 @@
-FROM node:20-slim
+# 빌드 단계: better-sqlite3(네이티브)·pip 패키지를 설치한다. 컴파일러는 여기에만 둔다.
+FROM node:20-slim AS build
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       python3 python3-pip ca-certificates build-essential python3-dev \
@@ -7,13 +8,26 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 COPY ml/requirements.txt ml/
-RUN pip3 install --no-cache-dir --break-system-packages -r ml/requirements.txt
+RUN pip3 install --no-cache-dir --break-system-packages --target /opt/pydeps -r ml/requirements.txt
 
 COPY web/package.json web/package-lock.json* web/
 RUN cd web && npm install --omit=dev
 
+# 실행 단계: node + python3 만. build-essential·python3-dev·linux-libc-dev 가 빠진다.
+FROM node:20-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      python3 ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=build /opt/pydeps /opt/pydeps
+ENV PYTHONPATH=/opt/pydeps
+
+WORKDIR /app
+
 COPY ml/ ml/
 COPY web/ web/
+COPY --from=build /app/web/node_modules web/node_modules
 
 ENV PORT=3000 \
     DATA_DIR=/app/data
