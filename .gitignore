@@ -7,3 +7,5 @@ ml/data/*.csv
 ml/data/*.json
 ml/data/*.txt
 .DS_Store
+web/test-results/
+web/playwright-report/

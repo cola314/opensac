@@ -4,194 +4,132 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>opensac · admin</title>
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Segoe UI", sans-serif;
-      background: #f8f8f8;
-      color: #222;
-      margin: 0;
-      padding: 24px;
-      max-width: 900px;
-      margin: 0 auto;
-    }
-    h1 { font-size: 18px; margin: 0 0 16px; }
-    h2 { font-size: 14px; color: #666; text-transform: uppercase; letter-spacing: 0.05em; margin: 24px 0 8px; }
-    section {
-      background: #fff;
-      border: 1px solid #eee;
-      border-radius: 8px;
-      padding: 16px 20px;
-      margin-bottom: 16px;
-    }
-    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    input[type=text] {
-      padding: 6px 10px;
-      border: 1px solid #ddd;
-      border-radius: 6px;
-      font-size: 14px;
-      font-family: monospace;
-    }
-    button {
-      padding: 6px 14px;
-      border: 1px solid #222;
-      background: #222;
-      color: #fff;
-      border-radius: 6px;
-      font-size: 13px;
-      cursor: pointer;
-    }
-    button:disabled { background: #aaa; border-color: #aaa; cursor: not-allowed; }
-    label { font-size: 13px; color: #555; }
-    pre {
-      background: #1e1e1e;
-      color: #ddd;
-      padding: 12px;
-      border-radius: 6px;
-      font-size: 12px;
-      max-height: 400px;
-      overflow: auto;
-      margin: 12px 0 0;
-      white-space: pre-wrap;
-      word-break: break-all;
-    }
-    .err { color: #ff8080; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #eee; }
-    th { color: #666; font-weight: 500; }
-    .status-completed { color: #2a8f2a; }
-    .status-failed { color: #c53030; }
-    .status-running { color: #d97706; }
-  </style>
+  <link rel="stylesheet" href="admin.css" />
 </head>
 <body>
-  <h1>🛠️ opensac admin</h1>
+  <header class="top">
+    <h1>🛠️ opensac admin</h1>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="update" role="tab">월 업데이트</button>
+      <button class="tab" data-tab="concerts" role="tab">공연 수정</button>
+      <button class="tab" data-tab="composers" role="tab">작곡가</button>
+      <button class="tab" data-tab="history" role="tab">버전·기록</button>
+    </nav>
+  </header>
 
-  <section>
-    <h2>1. 크롤링 (CSV 생성)</h2>
-    <div class="row">
-      <label>Month</label>
-      <input type="text" id="crawlMonth" placeholder="2026-06" value="2026-06" />
-      <button id="crawl">⬇ 크롤링</button>
-      <span style="color:#888;font-size:12px">예술의전당 사이트에서 음악당 공연 목록 → data/sac_YYYY_MM.csv</span>
+  <main>
+    <!-- 월 업데이트 -->
+    <div class="panel" id="tab-update">
+      <section>
+        <h2>월 업데이트 (크롤 → LLM → 미리보기 → 반영)</h2>
+        <div class="row">
+          <label for="month">월</label>
+          <input type="month" id="month" min="2020-01" max="2100-12" />
+          <label class="chk"><input type="checkbox" id="force" /> 재추출(force)</label>
+          <label class="chk"><input type="checkbox" id="skipCrawl" /> 저장된 CSV 사용</label>
+        </div>
+        <div class="row">
+          <button id="start">▶ 실행</button>
+          <button id="cancel" class="ghost" hidden>■ 취소</button>
+        </div>
+        <div id="jobStatus" class="status-line">대기 중</div>
+        <div class="progress" hidden><div id="bar"></div></div>
+      </section>
+
+      <section id="previewBox" hidden>
+        <h2>미리보기</h2>
+        <div id="previewErrors" class="msg error" hidden></div>
+        <div id="previewWarnings" class="msg warn" hidden></div>
+        <table class="kv" id="counts"></table>
+        <div id="diff"></div>
+        <div class="row actions">
+          <label class="chk" id="confirmWrap" hidden><input type="checkbox" id="confirm" /> 경고를 확인했습니다</label>
+          <button id="publish">✔ 반영</button>
+          <button id="discard" class="ghost">폐기</button>
+        </div>
+      </section>
+
+      <section>
+        <h2>로그</h2>
+        <pre id="log">대기 중...</pre>
+      </section>
+
+      <section>
+        <h2>최근 파이프라인 실행</h2>
+        <div class="scroll"><table id="runs"></table></div>
+      </section>
     </div>
-  </section>
 
-  <section>
-    <h2>2. 파이프라인 실행 (LLM 추출 + 정규화)</h2>
-    <div class="row">
-      <label>Month</label>
-      <input type="text" id="month" placeholder="2026-05" value="2026-05" />
-      <label><input type="checkbox" id="force" /> force (재추출)</label>
-      <button id="run">▶ 실행</button>
+    <!-- 공연 수정 -->
+    <div class="panel" id="tab-concerts" hidden>
+      <div class="split">
+        <section class="list-pane">
+          <h2>공연 목록</h2>
+          <div class="filters">
+            <input type="month" id="fMonth" aria-label="월" />
+            <input type="search" id="fQ" placeholder="공연명·장소" aria-label="검색" />
+            <input type="search" id="fComposer" placeholder="작곡가" aria-label="작곡가" />
+          </div>
+          <div id="concertCount" class="muted"></div>
+          <ul id="concertList" class="list"></ul>
+        </section>
+        <section class="detail-pane" id="detail" hidden>
+          <button class="ghost back" id="back">← 목록</button>
+          <h2 id="dTitle"></h2>
+          <div id="dConflict" class="msg warn" hidden></div>
+          <div class="form">
+            <label>공연명<input type="text" id="f_name" maxlength="200" /></label>
+            <label>날짜 (YYYY.MM.DD [HH:MM])<input type="text" id="f_date" maxlength="40" /></label>
+            <label>장소<input type="text" id="f_place" maxlength="100" /></label>
+            <label>시간<input type="text" id="f_runtime" maxlength="60" /></label>
+            <label>가격<input type="text" id="f_price" maxlength="500" /></label>
+            <label>출연<input type="text" id="f_performers" maxlength="1000" /></label>
+            <label>상세<textarea id="f_detail" maxlength="5000" rows="3"></textarea></label>
+          </div>
+          <h2>곡목</h2>
+          <ol id="pieces" class="pieces"></ol>
+          <div class="row">
+            <button class="ghost" id="addPiece">+ 곡 추가</button>
+          </div>
+          <div class="row actions">
+            <button id="save">저장</button>
+            <button class="ghost" id="toggleHide"></button>
+            <button class="ghost" id="resetOverride">수정 전부 해제</button>
+          </div>
+          <div id="saveMsg" class="muted"></div>
+        </section>
+      </div>
     </div>
-  </section>
 
-  <section>
-    <h2>로그</h2>
-    <pre id="log">대기 중...</pre>
-  </section>
+    <!-- 작곡가 -->
+    <div class="panel" id="tab-composers" hidden>
+      <section>
+        <h2>작곡가 이름 수정 · 병합</h2>
+        <p class="muted">A → B 로 바꾸면 A 표기가 모두 B 로 합쳐집니다. 다음 월 업데이트 후에도 유지됩니다.</p>
+        <div class="row">
+          <input type="text" id="rFrom" list="composerNames" placeholder="기존 이름" maxlength="120" />
+          <span>→</span>
+          <input type="text" id="rTo" list="composerNames" placeholder="바꿀 이름" maxlength="120" />
+          <button id="rename">적용</button>
+        </div>
+        <datalist id="composerNames"></datalist>
+        <input type="search" id="cFilter" placeholder="필터" aria-label="작곡가 필터" />
+        <div class="scroll"><table id="composerTable"></table></div>
+      </section>
+    </div>
 
-  <section>
-    <h2>저장된 CSV</h2>
-    <button onclick="loadCsvs()">새로고침</button>
-    <table id="csvs"></table>
-  </section>
-
-  <section>
-    <h2>최근 실행 내역</h2>
-    <button onclick="loadRuns()">새로고침</button>
-    <table id="runs"></table>
-  </section>
-
-  <script>
-    const log = document.getElementById("log");
-    const runBtn = document.getElementById("run");
-    const crawlBtn = document.getElementById("crawl");
-
-    function streamPost(url, btns) {
-      log.textContent = "";
-      btns.forEach(b => b.disabled = true);
-      fetch(url, { method: "POST" }).then(async (resp) => {
-        const reader = resp.body.getReader();
-        const dec = new TextDecoder();
-        let buf = "";
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buf += dec.decode(value, { stream: true });
-          let parts = buf.split("\n\n");
-          buf = parts.pop();
-          for (const part of parts) {
-            const m = part.match(/event: (\w+)\ndata: (.+)/s);
-            if (!m) continue;
-            const ev = m[1];
-            const data = JSON.parse(m[2]);
-            if (ev === "log") log.textContent += data + "\n";
-            if (ev === "err") log.innerHTML += `<span class="err">${data}</span>\n`;
-            if (ev === "done") {
-              log.textContent += `\n=== 완료 (exit ${data.code}) ===\n`;
-              loadRuns();
-              loadCsvs();
-            }
-            log.scrollTop = log.scrollHeight;
-          }
-        }
-        btns.forEach(b => b.disabled = false);
-      }).catch(e => {
-        log.textContent += "error: " + e.message + "\n";
-        btns.forEach(b => b.disabled = false);
-      });
-    }
-
-    runBtn.onclick = () => {
-      const month = document.getElementById("month").value.trim();
-      const force = document.getElementById("force").checked;
-      if (!/^\d{4}-\d{2}$/.test(month)) { alert("YYYY-MM 형식"); return; }
-      streamPost(`/api/admin/pipeline/run?month=${encodeURIComponent(month)}${force ? "&force=1" : ""}`, [runBtn, crawlBtn]);
-    };
-
-    crawlBtn.onclick = () => {
-      const month = document.getElementById("crawlMonth").value.trim();
-      if (!/^\d{4}-\d{2}$/.test(month)) { alert("YYYY-MM 형식"); return; }
-      streamPost(`/api/admin/crawl?month=${encodeURIComponent(month)}`, [runBtn, crawlBtn]);
-    };
-
-    async function loadCsvs() {
-      try {
-        const r = await fetch("/api/admin/csvs");
-        const data = await r.json();
-        const head = `<thead><tr><th>파일</th><th>크기</th><th>수정시각</th></tr></thead>`;
-        const body = data.length === 0
-          ? `<tr><td colspan="3" style="color:#888">CSV 없음 (먼저 크롤링)</td></tr>`
-          : data.map(f => `<tr><td>${f.name}</td><td>${(f.size/1024).toFixed(1)} KB</td><td>${(f.mtime||"").slice(0,19)}</td></tr>`).join("");
-        document.getElementById("csvs").innerHTML = head + body;
-      } catch {}
-    }
-
-    async function loadRuns() {
-      const r = await fetch("/api/admin/runs");
-      const data = await r.json();
-      if (!Array.isArray(data)) {
-        document.getElementById("runs").innerHTML = `<tr><td>${data.error || "DB 없음"}</td></tr>`;
-        return;
-      }
-      const head = `<thead><tr><th>id</th><th>month</th><th>started</th><th>status</th><th>new/total</th><th>+곡</th><th>+작곡가</th></tr></thead>`;
-      const body = data.map(r => `
-        <tr>
-          <td>${r.id}</td>
-          <td>${r.month}</td>
-          <td>${(r.started_at || "").slice(0, 19)}</td>
-          <td class="status-${r.status}">${r.status}</td>
-          <td>${r.concerts_new || 0} / ${r.concerts_total || 0}</td>
-          <td>${r.pieces_added || 0}</td>
-          <td>${r.composers_added || 0}</td>
-        </tr>
-      `).join("");
-      document.getElementById("runs").innerHTML = head + body;
-    }
-    loadRuns();
-    loadCsvs();
-  </script>
+    <!-- 버전·기록 -->
+    <div class="panel" id="tab-history" hidden>
+      <section>
+        <h2>데이터 버전 (최근 3개)</h2>
+        <div class="scroll"><table id="versions"></table></div>
+      </section>
+      <section>
+        <h2>수정 기록</h2>
+        <div class="scroll"><table id="audit"></table></div>
+      </section>
+    </div>
+  </main>
+  <script src="admin.js"></script>
 </body>
 </html>

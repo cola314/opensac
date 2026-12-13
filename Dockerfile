@@ -32,5 +32,5 @@ COPY --from=build /app/web/node_modules web/node_modules
 ENV PORT=3000 \
     DATA_DIR=/app/data
 
-EXPOSE 3000
+EXPOSE 3000 9100
 CMD ["node", "web/server.js"]

@@ -1,170 +1,11 @@
 const express = require("express");
 const path = require("path");
 const fs = require("fs");
-const { spawn } = require("child_process");
-
-const app = express();
-const PORT = process.env.PORT || 3000;
-const DATA_DIR = process.env.DATA_DIR
-  ? path.resolve(process.env.DATA_DIR)
-  : path.join(__dirname, "..", "ml", "data");
-const ML_DIR = path.join(__dirname, "..", "ml");
-
-const ADMIN_USER = process.env.ADMIN_USER || "";
-const ADMIN_PASS = process.env.ADMIN_PASS || "";
-
-function readJson(filename) {
-  return JSON.parse(fs.readFileSync(path.join(DATA_DIR, filename), "utf-8"));
-}
-
-function safeReadJson(filename, fallback) {
-  try {
-    return readJson(filename);
-  } catch {
-    return fallback;
-  }
-}
-
-function basicAuth(req, res, next) {
-  if (!ADMIN_USER || !ADMIN_PASS) {
-    return res.status(503).send("Admin disabled (ADMIN_USER/ADMIN_PASS unset)");
-  }
-  const header = req.headers["authorization"] || "";
-  if (!header.startsWith("Basic ")) {
-    res.set("WWW-Authenticate", 'Basic realm="opensac admin"');
-    return res.status(401).send("Auth required");
-  }
-  const decoded = Buffer.from(header.slice(6), "base64").toString();
-  const [user, ...passParts] = decoded.split(":");
-  const pass = passParts.join(":");
-  if (user !== ADMIN_USER || pass !== ADMIN_PASS) {
-    res.set("WWW-Authenticate", 'Basic realm="opensac admin"');
-    return res.status(401).send("Bad credentials");
-  }
-  next();
-}
-
-function loadSnMap() {
-  const Database = tryLoadSqlite();
-  if (!Database) return null;
-  const dbPath = path.join(DATA_DIR, "sac.db");
-  if (!fs.existsSync(dbPath)) return null;
-  try {
-    const db = new Database(dbPath, { readonly: true });
-    const rows = db.prepare("SELECT name, program_code, sn FROM concerts").all();
-    db.close();
-    const map = new Map();
-    for (const r of rows) map.set(r.name, { program_code: r.program_code, sn: r.sn });
-    return map;
-  } catch (e) {
-    console.warn("sn map load failed:", e.message);
-    return null;
-  }
-}
-
-app.get("/api/concerts", (_req, res) => {
-  const concerts = safeReadJson("concerts.json", []);
-  const snMap = loadSnMap();
-  if (snMap) {
-    for (const c of concerts) {
-      if (c.name && snMap.has(c.name)) {
-        const entry = snMap.get(c.name);
-        if (!c.program_code && entry.program_code) c.program_code = entry.program_code;
-        if (!c.sn && entry.sn) c.sn = entry.sn;
-      }
-    }
-  }
-  res.json(concerts);
-});
-
-app.get("/api/composers", (_req, res) => {
-  res.json(safeReadJson("composers.json", []));
-});
-
-app.use("/admin", basicAuth, express.static(path.join(__dirname, "admin")));
-app.use("/api/admin", basicAuth);
-
-app.get("/api/admin/runs", (_req, res) => {
-  const Database = tryLoadSqlite();
-  if (!Database) return res.json({ error: "sqlite unavailable" });
-  const dbPath = path.join(DATA_DIR, "sac.db");
-  if (!fs.existsSync(dbPath)) return res.json([]);
-  const db = new Database(dbPath, { readonly: true });
-  const rows = db
-    .prepare(
-      `SELECT id, month, started_at, finished_at, status,
-              concerts_total, concerts_new, pieces_added, composers_added, error_message
-       FROM pipeline_runs ORDER BY id DESC LIMIT 20`
-    )
-    .all();
-  db.close();
-  res.json(rows);
-});
-
-function streamPython(req, res, args) {
-  res.set({
-    "Content-Type": "text/event-stream",
-    "Cache-Control": "no-cache",
-    Connection: "keep-alive",
-    "X-Accel-Buffering": "no",
-  });
-  res.flushHeaders();
-
-  const env = { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUNBUFFERED: "1" };
-  const pythonBin = process.env.PYTHON_BIN || "python3";
-  const child = spawn(pythonBin, args, { cwd: ML_DIR, env });
-
-  const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-
-  child.stdout.on("data", (chunk) => {
-    chunk.toString().split(/\r?\n/).filter(Boolean).forEach((line) => send("log", line));
-  });
-  child.stderr.on("data", (chunk) => {
-    chunk.toString().split(/\r?\n/).filter(Boolean).forEach((line) => send("err", line));
-  });
-  child.on("close", (code) => {
-    send("done", { code });
-    res.end();
-  });
-  child.on("error", (e) => {
-    send("err", `spawn error: ${e.message}`);
-    res.end();
-  });
-
-  req.on("close", () => child.kill());
-}
-
-app.post("/api/admin/pipeline/run", (req, res) => {
-  const month = (req.query.month || "").toString().trim();
-  if (!/^\d{4}-\d{2}$/.test(month)) {
-    return res.status(400).send("month query param required (YYYY-MM)");
-  }
-  const args = ["run_pipeline.py", "--month", month];
-  if (req.query.force === "1") args.push("--force");
-  streamPython(req, res, args);
-});
-
-app.post("/api/admin/crawl", (req, res) => {
-  const month = (req.query.month || "").toString().trim();
-  if (!/^\d{4}-\d{2}$/.test(month)) {
-    return res.status(400).send("month query param required (YYYY-MM)");
-  }
-  const [year, mm] = month.split("-").map((s) => String(parseInt(s, 10)));
-  streamPython(req, res, ["crawl.py", "--year", year, "--month", mm]);
-});
-
-app.get("/api/admin/csvs", (_req, res) => {
-  const files = fs
-    .readdirSync(DATA_DIR)
-    .filter((f) => /^sac_\d{4}_\d{2}\.csv$/.test(f))
-    .map((f) => {
-      const stat = fs.statSync(path.join(DATA_DIR, f));
-      return { name: f, size: stat.size, mtime: stat.mtime };
-    });
-  res.json(files);
-});
-
-app.use(express.static(path.join(__dirname, "public")));
+const { Store } = require("./lib/store");
+const { JobManager } = require("./lib/jobs");
+const { Edits } = require("./lib/edits");
+const metrics = require("./lib/metrics");
+const { basicAuth, rateLimit, csrf } = require("./lib/security");
 
 function tryLoadSqlite() {
   try {
@@ -174,8 +15,164 @@ function tryLoadSqlite() {
   }
 }
 
-app.listen(PORT, () => {
-  console.log(`SAC Classical Finder running at http://localhost:${PORT}`);
-  console.log(`  data dir: ${DATA_DIR}`);
-  console.log(`  admin: ${ADMIN_USER ? "enabled" : "disabled (set ADMIN_USER/ADMIN_PASS)"}`);
-});
+function createApp(opts = {}) {
+  const DATA_DIR = path.resolve(opts.dataDir || process.env.DATA_DIR || path.join(__dirname, "..", "ml", "data"));
+  const ML_DIR = path.resolve(opts.mlDir || process.env.ML_DIR || path.join(__dirname, "..", "ml"));
+  const ADMIN_USER = opts.adminUser ?? (process.env.ADMIN_USER || "");
+  const ADMIN_PASS = opts.adminPass ?? (process.env.ADMIN_PASS || "");
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+
+  const store = new Store(DATA_DIR);
+  store.rebuild();
+  const jobs = new JobManager(store, {
+    mlDir: ML_DIR,
+    python: process.env.PYTHON_BIN || "python3",
+    timeoutMs: Number(opts.jobTimeoutMs || process.env.JOB_TIMEOUT_MS) || 90 * 60 * 1000,
+  });
+  const edits = new Edits(store);
+
+  const app = express();
+  app.disable("x-powered-by");
+  app.set("trust proxy", 1);
+
+  const readJson = (f, fb) => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(DATA_DIR, f), "utf-8"));
+    } catch {
+      return fb;
+    }
+  };
+
+  function loadSnMap() {
+    const Database = tryLoadSqlite();
+    const dbPath = path.join(DATA_DIR, "sac.db");
+    if (!Database || !fs.existsSync(dbPath)) return null;
+    try {
+      const db = new Database(dbPath, { readonly: true });
+      const rows = db.prepare("SELECT name, program_code, sn FROM concerts").all();
+      db.close();
+      return new Map(rows.map((r) => [r.name, r]));
+    } catch (e) {
+      console.warn("sn map load failed:", e.message);
+      return null;
+    }
+  }
+
+  app.get("/api/concerts", (_req, res) => {
+    const concerts = readJson("concerts.json", []);
+    const snMap = loadSnMap();
+    if (snMap) {
+      for (const c of concerts) {
+        const e = c.name && snMap.get(c.name);
+        if (e) {
+          if (!c.program_code && e.program_code) c.program_code = e.program_code;
+          if (!c.sn && e.sn) c.sn = e.sn;
+        }
+      }
+    }
+    res.json(concerts);
+  });
+
+  app.get("/api/composers", (_req, res) => res.json(readJson("composers.json", [])));
+
+  // ---- admin ----
+  const auth = basicAuth(ADMIN_USER, ADMIN_PASS);
+  const { token: csrfToken, mw: csrfMw } = csrf();
+  const noStore = (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); };
+  app.use("/admin", rateLimit({ max: 120 }), auth, noStore, express.static(path.join(__dirname, "admin")));
+  app.use("/api/admin", rateLimit({ max: 300 }), rateLimit({ max: 30, methods: ["POST", "PUT", "DELETE"] }), auth, noStore, express.json({ limit: "200kb" }), csrfMw);
+
+  const wrap = (fn) => (req, res) => {
+    try {
+      res.json(fn(req, res));
+    } catch (e) {
+      res.status(e.status || 500).json({ error: e.status ? e.message : "서버 오류" });
+      if (!e.status) console.error(e);
+    }
+  };
+
+  app.get("/api/admin/csrf", (_req, res) => res.json({ token: csrfToken }));
+  app.get("/api/admin/whoami", (req, res) => res.json({ user: req.adminUser }));
+
+  app.get("/api/admin/job", (_req, res) => res.json(jobs.publicState()));
+  app.get("/api/admin/job/stream", (req, res) => {
+    res.set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "X-Accel-Buffering": "no" });
+    res.flushHeaders();
+    const send = (s) => res.write(`event: state\ndata: ${JSON.stringify(s)}\n\n`);
+    send(jobs.publicState());
+    jobs.on("change", send);
+    const ping = setInterval(() => res.write(": ping\n\n"), 20000);
+    req.on("close", () => { jobs.off("change", send); clearInterval(ping); });
+  });
+  app.post("/api/admin/job", wrap((req) => {
+    const b = req.body || {};
+    return jobs.start({ month: b.month, force: b.force === true, skipCrawl: b.skipCrawl === true, user: req.adminUser });
+  }));
+  app.post("/api/admin/job/cancel", wrap(() => jobs.cancel()));
+  app.post("/api/admin/job/discard", wrap(() => jobs.discard()));
+  app.post("/api/admin/job/publish", wrap((req) => jobs.publish({ confirm: (req.body || {}).confirm === true, user: req.adminUser })));
+
+  app.get("/api/admin/versions", wrap(() => store.listVersions()));
+  app.post("/api/admin/versions/:id/rollback", wrap((req) => {
+    if (jobs.state.status === "running") throw Object.assign(new Error("작업 실행 중"), { status: 409 });
+    const backup = store.rollback(req.params.id);
+    edits.audit({ user: req.adminUser, action: "rollback", key: req.params.id, before: backup, after: req.params.id });
+    return { ok: true, backup };
+  }));
+
+  app.get("/api/admin/concerts", wrap((req) => edits.list({
+    month: String(req.query.month || "").slice(0, 7),
+    q: String(req.query.q || "").slice(0, 100),
+    composer: String(req.query.composer || "").slice(0, 100),
+  })));
+  app.get("/api/admin/concert", wrap((req) => edits.get(String(req.query.key || ""))));
+  app.post("/api/admin/concert", wrap((req) => {
+    const b = req.body || {};
+    const patch = {};
+    for (const k of ["fields", "pieces", "hidden"]) if (k in b) patch[k] = b[k];
+    return edits.setOverride(String(b.key || ""), patch, req.adminUser);
+  }));
+  app.get("/api/admin/composers", wrap(() => ({ composers: readJson("composers.json", []), renames: store.overrides().composerRenames })));
+  app.post("/api/admin/composers/rename", wrap((req) => edits.renameComposer((req.body || {}).from, (req.body || {}).to, req.adminUser)));
+  app.get("/api/admin/audit", wrap(() => edits.auditLog(200)));
+  app.post("/api/admin/audit/:id/undo", wrap((req) => edits.undo(req.params.id, req.adminUser)));
+
+  app.get("/api/admin/runs", wrap(() => {
+    const Database = tryLoadSqlite();
+    const dbPath = path.join(DATA_DIR, "sac.db");
+    if (!Database || !fs.existsSync(dbPath)) return [];
+    const db = new Database(dbPath, { readonly: true });
+    try {
+      return db.prepare(`SELECT id, month, started_at, finished_at, status, concerts_total, concerts_new,
+        pieces_added, composers_added, error_message FROM pipeline_runs ORDER BY id DESC LIMIT 20`).all();
+    } catch {
+      return [];
+    } finally {
+      db.close();
+    }
+  }));
+  app.get("/api/admin/csvs", wrap(() => fs.readdirSync(DATA_DIR)
+    .filter((f) => /^sac_\d{4}_\d{2}\.csv$/.test(f))
+    .map((f) => { const s = fs.statSync(path.join(DATA_DIR, f)); return { name: f, size: s.size, mtime: s.mtime }; })));
+
+  app.use(express.static(path.join(__dirname, "public")));
+
+  // /metrics 는 공개 포트에 두지 않는다 — 별도 포트(METRICS_PORT)로만.
+  const metricsApp = express();
+  metricsApp.get("/metrics", (_req, res) => res.type("text/plain; version=0.0.4").send(metrics.render(store, jobs)));
+  return { app, metricsApp, store, jobs, edits };
+}
+
+if (require.main === module) {
+  const PORT = process.env.PORT || 3000;
+  const { app, metricsApp, store } = createApp();
+  const METRICS_PORT = Number(process.env.METRICS_PORT || 9100);
+  if (METRICS_PORT) metricsApp.listen(METRICS_PORT, () => console.log(`  metrics: :${METRICS_PORT}/metrics`));
+  app.listen(PORT, () => {
+    console.log(`SAC Classical Finder running at http://localhost:${PORT}`);
+    console.log(`  data dir: ${store.dir}`);
+    console.log(`  admin: ${process.env.ADMIN_USER ? "enabled" : "disabled (set ADMIN_USER/ADMIN_PASS)"}`);
+  });
+}
+
+module.exports = { createApp };
