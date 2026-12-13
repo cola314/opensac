@@ -12,6 +12,9 @@ from time import sleep
 import pandas as pd
 import requests
 
+# OpenRouter 가 모델을 내리면 404 가 난다. 이미지 재빌드 없이 env 로 바꾼다.
+MODEL = os.environ.get("OPENROUTER_MODEL") or "google/gemini-3.5-flash"
+
 DATA = Path(os.environ.get("DATA_DIR") or (Path(__file__).parent / "data"))
 
 
@@ -116,7 +119,7 @@ def call_gemini(api_key: str, detail: str) -> list[dict]:
             "Content-Type": "application/json",
         },
         json={
-            "model": "google/gemini-2.5-flash",
+            "model": MODEL,
             "messages": [{"role": "user", "content": PROMPT_TEMPLATE.format(detail=detail)}],
             "temperature": 0,
         },

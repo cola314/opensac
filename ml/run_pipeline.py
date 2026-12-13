@@ -41,7 +41,7 @@ from db import (
     lookup_alias,
     upsert_concert,
 )
-from extract_full_may import PROMPT_TEMPLATE, call_gemini
+from extract_full_may import MODEL, PROMPT_TEMPLATE, call_gemini
 from program_gate import gate_reason
 
 DATA = Path(os.environ.get("DATA_DIR") or (Path(__file__).parent / "data"))
@@ -107,7 +107,7 @@ JSON만 출력."""
         "https://openrouter.ai/api/v1/chat/completions",
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
         json={
-            "model": "google/gemini-2.5-flash",
+            "model": MODEL,
             "messages": [{"role": "user", "content": prompt}],
             "temperature": 0,
         },

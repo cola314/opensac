@@ -47,6 +47,7 @@ docker run --rm -p 3000:3000 \
 | `PORT` | | 3000 | HTTP 포트 |
 | `DATA_DIR` | | `/data` | SQLite + JSON 위치 |
 | `OPENROUTER_API_KEY` | ✓ | | LLM 추출/정규화용 |
+| `OPENROUTER_MODEL` | | `google/gemini-3.5-flash` | 추출·정규화 모델. 모델이 내려가 404 나면 이것만 바꾼다 |
 | `ADMIN_USER` | (admin 활성 시) | | 관리자 ID |
 | `ADMIN_PASS` | (admin 활성 시) | | 관리자 비번 |
 
