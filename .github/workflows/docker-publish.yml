@@ -73,13 +73,10 @@ jobs:
           provenance: false
 
       - name: trivy (수정 가능한 CRITICAL 이면 실패)
-        uses: aquasecurity/trivy-action@0.33.1
-        with:
-          image-ref: ${{ env.IMAGE_NAME }}:${{ github.sha }}-${{ steps.prep.outputs.tag_suffix }}
-          severity: CRITICAL
-          ignore-unfixed: true
-          exit-code: "1"
-          format: table
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image \
+            --image-src remote --severity CRITICAL --ignore-unfixed --exit-code 1 --no-progress \
+            ${{ env.IMAGE_NAME }}:${{ github.sha }}-${{ steps.prep.outputs.tag_suffix }}
 
   merge:
     name: Merge multi-arch manifest
