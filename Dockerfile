@@ -16,9 +16,12 @@ RUN cd web && npm install --omit=dev
 # 실행 단계: node + python3 만. build-essential·python3-dev·linux-libc-dev 가 빠진다.
 FROM node:20-slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# 보안 갱신 반영 + 실행에 안 쓰는 npm/corepack 제거(번들 cross-spawn·tar CVE).
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
       python3 ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+              /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
 COPY --from=build /opt/pydeps /opt/pydeps
 ENV PYTHONPATH=/opt/pydeps
