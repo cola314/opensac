@@ -6,6 +6,7 @@ const { JobManager } = require("./lib/jobs");
 const { Edits } = require("./lib/edits");
 const metrics = require("./lib/metrics");
 const { basicAuth, rateLimit, csrf } = require("./lib/security");
+const { createVerifier } = require("./lib/oidc");
 
 function tryLoadSqlite() {
   try {
@@ -76,7 +77,15 @@ function createApp(opts = {}) {
   app.get("/api/composers", (_req, res) => res.json(readJson("composers.json", [])));
 
   // ---- admin ----
-  const auth = basicAuth(ADMIN_USER, ADMIN_PASS);
+  // OIDC_ISSUER 가 있으면 관리자 관문이 넘긴 Keycloak 토큰을 서명 검증해 비밀번호 없이 통과(admin-tools:admin 역할).
+  const oidcIssuer = opts.oidcIssuer ?? process.env.OIDC_ISSUER;
+  const verifyToken = oidcIssuer ? createVerifier({
+    issuer: oidcIssuer,
+    jwksUrl: opts.oidcJwksUrl ?? process.env.OIDC_JWKS_URL ?? `${oidcIssuer}/protocol/openid-connect/certs`,
+    clientId: opts.oidcClientId ?? process.env.OIDC_CLIENT_ID ?? "admin-tools",
+    role: opts.oidcRole ?? process.env.OIDC_ROLE ?? "admin",
+  }) : null;
+  const auth = basicAuth(ADMIN_USER, ADMIN_PASS, { verifyToken });
   const { token: csrfToken, mw: csrfMw } = csrf();
   const noStore = (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); };
   app.use("/admin", rateLimit({ max: 120 }), auth, noStore, express.static(path.join(__dirname, "admin")));

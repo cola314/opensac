@@ -7,8 +7,18 @@ function safeEqual(a, b) {
   return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
 }
 
-function basicAuth(user, pass) {
-  return (req, res, next) => {
+// verifyToken(있으면): 관리자 관문이 넘긴 Keycloak 액세스 토큰(X-Auth-Request-Access-Token)을 서명까지 검증해 통과.
+// 토큰이 없거나 틀리면 Basic 비밀번호로(관문 없이 쓸 때 대비).
+function basicAuth(user, pass, { verifyToken = null } = {}) {
+  return async (req, res, next) => {
+    const token = req.headers["x-auth-request-access-token"];
+    if (verifyToken && token) {
+      try {
+        const r = await verifyToken(String(token));
+        if (r.user) { req.adminUser = r.user; return next(); }
+        console.warn(`admin token rejected: ${r.error}`);
+      } catch (e) { console.warn(`admin token check failed: ${e.message}`); }
+    }
     if (!user || !pass) return res.status(503).send("Admin disabled (ADMIN_USER/ADMIN_PASS unset)");
     const header = req.headers["authorization"] || "";
     if (header.startsWith("Basic ")) {
