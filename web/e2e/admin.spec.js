@@ -109,3 +109,31 @@ test("작곡가 병합", async ({ page }) => {
   expect(comps.some((x) => x.name === "베토벤")).toBe(false);
   await noHorizontalScroll(page);
 });
+
+test("공연 일괄 등록: 파일 미리보기 → 공개 → 같은 공연 재등록 방지", async ({ page }, info) => {
+  const sn = { desktop: "98100", iphone13: "98101", pixel7: "98102" }[info.project.name];
+  const name = `일괄 등록 검증 ${sn}`;
+  const data = JSON.stringify({ month: "2027-01", concerts: [
+    { sn, name, date: "2027-01-16", place: "리사이틀홀", runtime: "19:30",
+      pieces: [{ title: "Intermezzo", composers: ["Johannes Brahms"] }] },
+  ] });
+  page.on("dialog", (d) => d.accept());
+  await page.goto("/admin/");
+  await page.getByRole("tab", { name: "공연 일괄 등록" }).click();
+  await page.locator("#importFile").setInputFiles({ name: "verified.json", mimeType: "application/json", buffer: Buffer.from(data) });
+  await expect(page.locator("#importSource")).toHaveValue(data);
+  await page.getByRole("button", { name: "미리보기", exact: true }).click();
+  await expect(page.locator("#importStatus")).toContainText("신규 1건");
+  await page.getByText(name, { exact: false }).click();
+  await expect(page.getByText("Johannes Brahms · Intermezzo", { exact: true })).toBeVisible();
+  await noHorizontalScroll(page);
+  const list = async () => (await (await page.request.get("/api/concerts")).json()).filter((c) => c.sn === sn);
+  expect(await list()).toHaveLength(0);
+  await page.getByRole("button", { name: "신규 공연 등록" }).click();
+  await expect(page.locator("#importStatus")).toContainText("1건 등록 완료");
+  expect(await list()).toHaveLength(1);
+  await page.locator("#importSource").fill(data);
+  await page.getByRole("button", { name: "미리보기", exact: true }).click();
+  await expect(page.locator("#importStatus")).toContainText("기존 1건 제외");
+  await expect(page.getByRole("button", { name: "신규 공연 등록" })).toBeDisabled();
+});

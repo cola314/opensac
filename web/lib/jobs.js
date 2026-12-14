@@ -34,7 +34,7 @@ function buildPreview(store, stagingDir, month) {
   const errors = [...validateConcerts(next), ...validateComposers(nextComposers)];
   const warnings = [];
   if (!Array.isArray(next) || next.length === 0) errors.push("결과 공연 0건");
-  const safeNext = Array.isArray(next) ? next : [];
+  const safeNext = store.withImports(Array.isArray(next) ? next : []);
   const pieces = (arr) => arr.reduce((n, c) => n + ((c && c.pieces) || []).length, 0);
   const inMonth = (arr) => arr.filter((c) => monthOf(c.date) === month);
   const liveMonth = inMonth(live);

@@ -4,6 +4,7 @@ const fs = require("fs");
 const { Store } = require("./lib/store");
 const { JobManager } = require("./lib/jobs");
 const { Edits } = require("./lib/edits");
+const { ManualImport } = require("./lib/manual-import");
 const metrics = require("./lib/metrics");
 const { basicAuth, rateLimit, csrf } = require("./lib/security");
 const { createVerifier } = require("./lib/oidc");
@@ -31,6 +32,7 @@ function createApp(opts = {}) {
     timeoutMs: Number(opts.jobTimeoutMs || process.env.JOB_TIMEOUT_MS) || 90 * 60 * 1000,
   });
   const edits = new Edits(store);
+  const manualImport = new ManualImport({ store, jobs, edits });
 
   const app = express();
   app.disable("x-powered-by");
@@ -128,6 +130,9 @@ function createApp(opts = {}) {
     edits.audit({ user: req.adminUser, action: "rollback", key: req.params.id, before: backup, after: req.params.id });
     return { ok: true, backup };
   }));
+
+  app.post("/api/admin/manual-import/preview", wrap((req) => manualImport.preview(req.body, req.adminUser)));
+  app.post("/api/admin/manual-import/publish", wrap((req) => manualImport.publish(req.body, req.adminUser)));
 
   app.get("/api/admin/concerts", wrap((req) => edits.list({
     month: String(req.query.month || "").slice(0, 7),

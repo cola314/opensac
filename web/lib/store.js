@@ -33,6 +33,14 @@ function concertKey(c) {
   return `nd:${(c && c.name) || ""}|${(c && c.date) || ""}`;
 }
 
+const normalizedName = (name) => String(name || "").normalize("NFKC").trim().replace(/\s+/gu, " ");
+function sameLegacyConcert(a, b) {
+  const day = (c) => String(c.date || "").slice(0, 10).replaceAll("-", ".");
+  const time = (c) => /\b\d{2}:\d{2}\b/.exec(c.runtime || c.date || "")?.[0];
+  return day(a) === day(b) && normalizedName(a.name) === normalizedName(b.name) &&
+    (!time(a) || !time(b) || time(a) === time(b));
+}
+
 function validateConcerts(arr) {
   const errors = [];
   if (!Array.isArray(arr)) return ["concerts 가 배열이 아님"];
@@ -128,8 +136,41 @@ class Store {
       if (!fs.existsSync(this.p(raw)) && fs.existsSync(this.p(served))) fs.copyFileSync(this.p(served), this.p(raw));
     }
   }
+  importsFile() {
+    return path.join(this.adminDir, "manual-concerts.json");
+  }
+  imported() {
+    try {
+      const records = JSON.parse(fs.readFileSync(this.importsFile(), "utf-8"));
+      if (validateConcerts(records).length) throw new Error("Invalid manual-concerts.json");
+      return records;
+    } catch (e) {
+      if (e.code === "ENOENT") return [];
+      throw e; // Never overwrite unreadable staff-curated data with an empty file.
+    }
+  }
+  withImports(base) {
+    const manual = this.imported();
+    if (!manual.length) return base;
+    const keys = new Set(manual.map(concertKey));
+    return [
+      ...base.filter((c) => c && !keys.has(concertKey(c)) && (c.sn || !manual.some((m) => sameLegacyConcert(c, m)))),
+      ...manual,
+    ];
+  }
   raw() {
-    return readJsonFile(this.p("concerts.raw.json"), []);
+    return this.withImports(readJsonFile(this.p("concerts.raw.json"), []));
+  }
+  addImported(records) {
+    const before = this.imported();
+    const file = this.importsFile();
+    atomicWrite(file, JSON.stringify([...before, ...records], null, 1));
+    try { this.rebuild(); }
+    catch (error) {
+      atomicWrite(file, JSON.stringify(before, null, 1));
+      this.rebuild();
+      throw error;
+    }
   }
   overrides() {
     const o = readJsonFile(path.join(this.adminDir, "overrides.json"), null);
@@ -140,7 +181,7 @@ class Store {
   }
   // 서비스용 concerts.json / composers.json 재생성
   rebuild() {
-    if (!fs.existsSync(this.p("concerts.raw.json"))) return null;
+    if (!fs.existsSync(this.p("concerts.raw.json")) && !fs.existsSync(this.importsFile())) return null;
     const d = derive(this.raw(), this.overrides());
     atomicWrite(this.p("concerts.json"), JSON.stringify(d.concerts));
     atomicWrite(this.p("composers.json"), JSON.stringify(d.composers));
@@ -198,4 +239,4 @@ class Store {
   }
 }
 
-module.exports = { Store, derive, concertKey, validateConcerts, validateComposers, atomicWrite, readJsonFile, renameComposer, FIELD_KEYS };
+module.exports = { Store, derive, concertKey, validateConcerts, validateComposers, atomicWrite, readJsonFile, renameComposer, sameLegacyConcert, FIELD_KEYS };

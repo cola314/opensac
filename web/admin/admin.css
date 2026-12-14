@@ -80,3 +80,8 @@ th { color: #666; font-weight: 500; }
   .row > input[type=text] { flex: 1 1 100%; }
   .actions button { flex: 1 1 auto; }
 }
+
+#importSource { display: block; width: 100%; margin: .5rem 0; font-family: monospace; }
+#importDetails summary, #tab-import details > summary { cursor: pointer; }
+#importDetails ul { padding-inline-start: 1.3rem; }
+#importDetails li { margin-block: .3rem; }

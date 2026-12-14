@@ -13,6 +13,7 @@
     <h1>🛠️ opensac admin</h1>
     <nav class="tabs" role="tablist">
       <button class="tab active" data-tab="update" role="tab">월 업데이트</button>
+      <button class="tab" data-tab="import" role="tab">공연 일괄 등록</button>
       <button class="tab" data-tab="concerts" role="tab">공연 수정</button>
       <button class="tab" data-tab="composers" role="tab">작곡가</button>
       <button class="tab" data-tab="history" role="tab">버전·기록</button>
@@ -59,6 +60,38 @@
       <section>
         <h2>최근 파이프라인 실행</h2>
         <div class="scroll"><table id="runs"></table></div>
+      </section>
+    </div>
+
+    <!-- 검수한 새 공연 일괄 등록 -->
+    <div class="panel" id="tab-import" hidden>
+      <section>
+        <h2>새 공연 일괄 등록</h2>
+        <p>예술의전당 공식 일정으로 검수한 JSON을 등록합니다. 이미 등록된 공연은 변경하지 않으며, 자동 곡목 추출을 실행하지 않습니다.</p>
+        <div class="row">
+          <label for="importFile">검수한 JSON 파일</label>
+          <input type="file" id="importFile" accept=".json,application/json" />
+        </div>
+        <label for="importSource">또는 JSON 붙여넣기</label>
+        <textarea id="importSource" rows="10" spellcheck="false"></textarea>
+        <details><summary>파일 형식 예시</summary>
+<pre>{
+  "month": "2027-01",
+  "concerts": [{
+    "sn": "12345", "name": "공식 공연명", "date": "2027-01-07",
+    "place": "리사이틀홀", "runtime": "19:30", "price": "일반석 30,000원",
+    "pieces": [{"title": "피아노 소나타 18번, Op. 31 No. 3", "composers": ["Ludwig van Beethoven"]}]
+  }]
+}</pre>
+          <p>곡목 미공개는 <code>"pieces": []</code>, 작곡가 미확인은 <code>"composers": []</code>로 남깁니다.
+          기존 목록에 없는 이름을 확인한 경우에만 최상위 <code>"newComposers": ["이름"]</code>에 적으세요.</p>
+        </details>
+        <div class="row actions">
+          <button id="importPreview">미리보기</button>
+          <button id="importPublish" disabled>신규 공연 등록</button>
+        </div>
+        <div id="importStatus" class="status-line" role="status" aria-live="polite"></div>
+        <div id="importDetails"></div>
       </section>
     </div>
 

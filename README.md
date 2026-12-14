@@ -78,3 +78,19 @@ cd ../ml && python3 -m unittest test_run_pipeline   # run_pipeline (LLM mock)
 ## 배포
 
 ColaServerInfra의 `oci/argocd/opensac/` manifest로 ArgoCD가 자동 sync. GitHub Actions가 main push마다 `cola314/opensac:latest` 빌드/푸시.
+
+### 검수한 새 공연 등록 (관리자)
+
+관리자 화면의 **공연 일괄 등록**에서 예술의전당 공식 일정과 공개된 곡목을
+확인해 작성한 JSON 파일을 선택하거나 붙여넣습니다. 한 파일에는 한 달(최대
+150건)만 넣습니다. 공연별로 공식 페이지의 SN, 공연명, 날짜(YYYY-MM-DD),
+장소와 곡목 배열을 입력합니다. 시간(HH:MM)과 가격은 선택입니다. 곡목이
+미공개면 빈 배열로 남깁니다. 작곡가 기존 표기를 우선 사용하고, 확인된 새
+작곡가만 최상위 newComposers에 이름을 명시합니다.
+
+미리보기에서 새 공연, 등록 제외된 공연, 신규 작곡가의 표기를 확인한 후
+등록합니다. 재등록 시 기존 공연은 덮어쓰지 않습니다. 이 기능은 크롤러나
+LLM을 실행하지 않고, 수동 등록 데이터는 DATA_DIR/admin/manual-concerts.json에
+독립 보관되어 기존 월 업데이트와 데이터 버전 롤백으로 사라지지 않습니다.
+이 파일과 같은 디렉터리의 overrides.json을 운영 백업에 포함하세요. 등록된
+공연의 수정 및 숨기기는 **공연 수정**에서 할 수 있습니다.

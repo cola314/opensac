@@ -226,6 +226,76 @@ $("save").onclick = () => {
 $("toggleHide").onclick = () => saveOverride({ hidden: !(current.override && current.override.hidden) }, "숨김 상태 변경됨");
 $("resetOverride").onclick = () => { if (confirm("이 공연의 수동 수정을 모두 해제할까요?")) saveOverride({ fields: null, pieces: null, hidden: false }, "수정 해제됨"); };
 
+// ---- 검수한 새 공연 일괄 등록 ----
+let pendingImport = null;
+let importBusy = false;
+const importLimit = 195 * 1024;
+const clearImport = () => {
+  pendingImport = null;
+  $("importPublish").disabled = true;
+  $("importDetails").replaceChildren();
+  $("importStatus").textContent = "";
+};
+const importControls = (busy) => {
+  importBusy = busy;
+  for (const id of ["importFile", "importSource", "importPreview"]) $(id).disabled = busy;
+  $("importPublish").disabled = busy || !pendingImport?.count;
+};
+$("importSource").addEventListener("input", clearImport);
+$("importFile").onchange = async () => {
+  if (importBusy) return;
+  clearImport();
+  const f = $("importFile").files[0];
+  $("importFile").value = "";
+  if (!f) return;
+  if (f.size > importLimit) { $("importStatus").textContent = "파일 용량은 195 KiB 이하여야 합니다."; return; }
+  importControls(true);
+  try { $("importSource").value = await f.text(); }
+  catch (e) { $("importStatus").textContent = e.message; }
+  finally { importControls(false); }
+};
+$("importPreview").onclick = async () => {
+  if (importBusy) return;
+  clearImport();
+  importControls(true);
+  try {
+    const source = $("importSource").value;
+    if (new Blob([source]).size > importLimit) throw new Error("JSON은 195 KiB 이하여야 합니다.");
+    const data = JSON.parse(source);
+    const result = await api("POST", "/api/admin/manual-import/preview", data);
+    pendingImport = { payload: { ...data, token: result.token }, count: result.added.length };
+    const blank = result.added.filter((c) => !c.pieces.length).length;
+    $("importStatus").textContent = `${result.month} · 신규 ${result.added.length}건 · 기존 ${result.skipped.length}건 제외 · 곡목 미공개 ${blank}건`;
+    const box = $("importDetails");
+    if (result.newNames.length) box.append(el("p", { class: "msg warn" }, `새 작곡가 표기: ${result.newNames.join(", ")}`));
+    const rows = result.added.map((c) => {
+      const programme = el("ul", {}, c.pieces.map((p) =>
+        el("li", {}, `${p.composers.join(", ") || "(작곡가 미확인)"} · ${p.title}`)));
+      return el("li", {}, el("details", {},
+        el("summary", {}, `${c.date} ${c.runtime || ""} · ${c.place} · ${c.name} · 곡 ${c.pieces.length}`),
+        el("a", { href: `https://www.sac.or.kr/site/main/show/show_view?SN=${c.sn}`, target: "_blank", rel: "noopener" }, "예술의전당 출처"),
+        programme));
+    });
+    box.append(el("ul", {}, rows));
+    if (result.skipped.length) box.append(el("details", {}, el("summary", {}, "등록에서 제외된 공연"),
+      el("ul", {}, result.skipped.map((c) => el("li", {}, `${c.date} · ${c.name} (${c.sn})`)))));
+  } catch (e) { $("importStatus").textContent = e.message; }
+  finally { importControls(false); }
+};
+$("importPublish").onclick = async () => {
+  if (importBusy || !pendingImport?.count || !confirm(`미리보기의 신규 공연 ${pendingImport.count}건을 공개할까요?`)) return;
+  importControls(true);
+  try {
+    const result = await api("POST", "/api/admin/manual-import/publish", pendingImport.payload);
+    clearImport();
+    $("importSource").value = "";
+    $("importStatus").textContent = `${result.month} · ${result.added}건 등록 완료`;
+  } catch (e) {
+    clearImport();
+    $("importStatus").textContent = e.message;
+  } finally { importControls(false); }
+};
+
 // ---- 작곡가 ----
 let composerData = { composers: [], renames: {} };
 async function loadComposers() {
@@ -260,10 +330,10 @@ async function loadHistory() {
       try { await api("POST", `/api/admin/versions/${encodeURIComponent(v.id)}/rollback`, {}); loadHistory(); } catch (e) { alert(e.message); }
     } }, "롤백")))));
   const audit = await api("GET", "/api/admin/audit").catch(() => []);
-  const desc = (a) => a.action === "composer" ? `작곡가 ${a.key} → ${a.after ?? "(해제)"}` : a.action === "rollback" ? `롤백 ${a.key}` : `${a.name || a.key}: ${summarize(a.before)} → ${summarize(a.after)}`;
+  const desc = (a) => a.action === "manual-import" ? `${a.key} 신규 공연 ${a.after.count}건 등록` : a.action === "composer" ? `작곡가 ${a.key} → ${a.after ?? "(해제)"}` : a.action === "rollback" ? `롤백 ${a.key}` : `${a.name || a.key}: ${summarize(a.before)} → ${summarize(a.after)}`;
   table("audit", ["시각", "사용자", "내용", ""], audit.map((a) => el("tr", {},
     el("td", {}, (a.at || "").slice(0, 19).replace("T", " ")), el("td", {}, a.user || ""), el("td", {}, desc(a), a.undoOf ? el("span", { class: "badge" }, "되돌림") : null),
-    el("td", {}, a.action === "rollback" ? "" : el("button", { class: "ghost small", onclick: async () => {
+    el("td", {}, ["rollback", "manual-import"].includes(a.action) ? "" : el("button", { class: "ghost small", onclick: async () => {
       if (!confirm("이 수정을 되돌릴까요?")) return;
       try { await api("POST", `/api/admin/audit/${encodeURIComponent(a.id)}/undo`, {}); loadHistory(); } catch (e) { alert(e.message); }
     } }, "되돌리기")))));
@@ -278,6 +348,7 @@ function summarize(o) {
 }
 
 loaders.update = () => { refreshJob(); loadRuns(); };
+loaders.import = () => {};
 loaders.concerts = loadConcerts;
 loaders.composers = loadComposers;
 loaders.history = loadHistory;
