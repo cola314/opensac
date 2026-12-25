@@ -182,9 +182,21 @@ class JobManager extends EventEmitter {
   }
   cancel(reason = "취소됨") {
     if (this.state.status !== "running") throw Object.assign(new Error("실행 중 아님"), { status: 409 });
-    if (this.child) { try { process.kill(-this.child.pid, "SIGTERM"); } catch { this.child.kill("SIGTERM"); } }
+    this.killChild();
     this.finish("cancelled", reason);
     return this.publicState();
+  }
+  killChild() {
+    if (this.child) { try { process.kill(-this.child.pid, "SIGTERM"); } catch { this.child.kill("SIGTERM"); } }
+  }
+  // 서버 종료: 돌던 작업은 멈추고 이유를 남긴다. 실시간 화면(SSE)은 "stop" 을 받고 연결을 닫는다.
+  stop() {
+    if (this.state.status === "running") {
+      this.killChild();
+      this.finish("failed", "서버 재시작으로 중단됨");
+    }
+    if (this.flushTimer) { clearTimeout(this.flushTimer); this.flushTimer = null; this.persist(); }
+    this.emit("stop");
   }
   discard() {
     if (this.state.status !== "preview_ready") throw Object.assign(new Error("폐기할 결과 없음"), { status: 409 });

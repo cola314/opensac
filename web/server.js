@@ -113,7 +113,9 @@ function createApp(opts = {}) {
     send(jobs.publicState());
     jobs.on("change", send);
     const ping = setInterval(() => res.write(": ping\n\n"), 20000);
-    req.on("close", () => { jobs.off("change", send); clearInterval(ping); });
+    const end = () => res.end();
+    jobs.once("stop", end);
+    req.on("close", () => { jobs.off("change", send); jobs.off("stop", end); clearInterval(ping); });
   });
   app.post("/api/admin/job", wrap((req) => {
     const b = req.body || {};
@@ -179,14 +181,33 @@ function createApp(opts = {}) {
 
 if (require.main === module) {
   const PORT = process.env.PORT || 3000;
-  const { app, metricsApp, store } = createApp();
+  const { app, metricsApp, store, jobs } = createApp();
   const METRICS_PORT = Number(process.env.METRICS_PORT || 9100);
-  if (METRICS_PORT) metricsApp.listen(METRICS_PORT, () => console.log(`  metrics: :${METRICS_PORT}/metrics`));
-  app.listen(PORT, () => {
+  const servers = [];
+  if (METRICS_PORT) servers.push(metricsApp.listen(METRICS_PORT, () => console.log(`  metrics: :${METRICS_PORT}/metrics`)));
+  servers.push(app.listen(PORT, () => {
     console.log(`SAC Classical Finder running at http://localhost:${PORT}`);
     console.log(`  data dir: ${store.dir}`);
     console.log(`  admin: ${process.env.ADMIN_USER ? "enabled" : "disabled (set ADMIN_USER/ADMIN_PASS)"}`);
-  });
+  }));
+
+  // 컨테이너의 1번 프로세스는 종료 신호를 직접 받아야 꺼진다. 안 받으면 배포마다 30초를 기다리다 강제 종료된다.
+  let stopping = false;
+  const shutdown = async (signal) => {
+    if (stopping) return;
+    stopping = true;
+    console.log(`${signal} 받음, 종료`);
+    const closed = servers.map((s) => new Promise((r) => s.close(r)));
+    jobs.stop();
+    // 응답을 다 보낸 연결은 바로 닫는다. 그냥 두면 다음 요청을 기다리며 몇 초 더 열려 있다.
+    setInterval(() => servers.forEach((s) => s.closeIdleConnections()), 100).unref();
+    // 처리 중인 요청은 5초까지 기다리고, 그래도 남은 연결은 끊는다.
+    setTimeout(() => servers.forEach((s) => s.closeAllConnections()), 5000).unref();
+    await Promise.all(closed);
+    process.exit(0);
+  };
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
 }
 
 module.exports = { createApp };
