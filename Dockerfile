@@ -8,7 +8,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 COPY ml/requirements.txt ml/
-RUN pip3 install --no-cache-dir --break-system-packages --target /opt/pydeps -r ml/requirements.txt
+# soupsieve 는 뺀다(CVE-2026-126190). 고친 4.x 는 Python 3.11.5+ 인데 bookworm 은 3.11.2, trixie 는 libexpat 미패치.
+# bs4 의 CSS 선택자(.select)에만 쓰이고 crawl.py 는 find 만 쓴다.
+RUN pip3 install --no-cache-dir --break-system-packages --target /opt/pydeps -r ml/requirements.txt \
+    && rm -rf /opt/pydeps/soupsieve /opt/pydeps/soupsieve-*.dist-info
 
 COPY web/package.json web/package-lock.json* web/
 RUN cd web && npm install --omit=dev

@@ -26,7 +26,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -r ml/requirements.txt
-      - run: cd ml && python -m unittest test_run_pipeline -v && python test_program_gate.py
+      - run: cd ml && python -m unittest test_run_pipeline test_crawl -v && python test_program_gate.py
       - run: cd web && npm ci && npm run lint && npm test
       - name: gitleaks (작업 트리)
         run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.24.3 dir /repo --redact --exit-code 1
@@ -71,6 +71,11 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.platform }}
           cache-to: type=gha,mode=max,scope=${{ matrix.platform }}
           provenance: false
+
+      - name: 이미지 안 Python 테스트 (soupsieve 없이 동작하는지)
+        run: |
+          docker run --rm --entrypoint sh ${{ env.IMAGE_NAME }}:${{ github.sha }}-${{ steps.prep.outputs.tag_suffix }} -c \
+            'test ! -e /opt/pydeps/soupsieve && cd ml && python3 -m unittest test_run_pipeline test_crawl && python3 test_program_gate.py'
 
       - name: trivy (수정 가능한 CRITICAL 이면 실패)
         run: |
