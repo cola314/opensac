@@ -6,7 +6,7 @@
 
 - `web/` — Express + React (CDN, no build) 단일 페이지
 - `ml/` — Python 파이프라인 (LLM 추출 + 정규화 + SQLite)
-- `Dockerfile` — node:20-slim + python3 단일 컨테이너
+- `Dockerfile` — node:22-slim + python3 단일 컨테이너
 - `.github/workflows/docker-publish.yml` — main push 시 Docker Hub로 push
 
 ## 로컬 실행
